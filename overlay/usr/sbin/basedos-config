@@ -1,0 +1,145 @@
+#!/bin/sh
+# Apply the settings in baseos.conf at the card's root: the file and key=value format the other
+# BaseOS hosts read (upstream BaseOS, pvaibhav/BaseOS; the Miyoo Flip's, apommel/baseos-my355),
+# with their two general keys:
+#   ssh_password=<text>   root's password, for BasedOS's SSH (default: root). A '#' in it is
+#                         part of the password; spaces around it are trimmed.
+#   hostname=<name>       letters, digits and '-', not at either end, up to 63 (default: basedos)
+# and BasedOS's own Wi-Fi (maintenance mode), its own two:
+#   wifi_ssid=<name>      the one network BasedOS joins (default: the one stock connected to last)
+#   wifi_password=<text>  its password, 8 to 63 characters; none for an open network. As with
+#                         ssh_password, a '#' in it is part of it.
+# Lines starting with '#' are comments, and so is a '#' after a hostname. The last line for a key
+# wins. No card, no file or no key means the defaults. Card contents are data, never shell code,
+# and the cleartext passwords go no further than mkpasswd's and wpa_passphrase's stdin.
+# Usage: basedos-config [--wifi] [FILE]   (default: baseos.conf on the mounted card)
+#   --wifi   also write BasedOS's Wi-Fi config (WIFI_CONF, in RAM): only when that starts,
+#            since deriving the key takes a moment
+set -eu
+export LC_ALL=C PATH=/usr/bin:/usr/sbin
+. /usr/lib/basedos/functions
+umask 022
+
+wifi=0
+[ "${1:-}" = --wifi ] && { wifi=1; shift; }
+[ "$#" -le 1 ] || { echo "usage: basedos-config [--wifi] [FILE]" >&2; exit 2; }
+if [ "$#" -eq 1 ]; then
+	CONFIG=$1
+elif grep -q ' /mnt/SDCARD ' /proc/mounts; then
+	CONFIG=/mnt/SDCARD/baseos.conf
+else
+	CONFIG=/dev/null
+fi
+SHADOW=/data/etc/shadow
+
+valid_hostname() {
+	case "$1" in ''|-*|*-|*[!A-Za-z0-9-]*) return 1 ;; esac
+	[ "${#1}" -le 63 ]
+}
+
+# conf_value <key>: the value on the key's last line, CR and surrounding blanks removed.
+conf_value() {
+	[ -f "$CONFIG" ] && [ -r "$CONFIG" ] || return 0
+	sed -n "s/^[[:blank:]]*$1[[:blank:]]*=//p" "$CONFIG" | tail -n 1 |
+		tr -d '\r' | sed 's/^[[:blank:]]*//; s/[[:blank:]]*$//'
+}
+
+default_name=$(cat /etc/hostname 2>/dev/null || echo basedos)
+valid_hostname "$default_name" || default_name=basedos
+name=$(conf_value hostname | sed 's/#.*//; s/[[:blank:]]*$//')
+if [ -z "$name" ]; then
+	name=$default_name
+elif ! valid_hostname "$name"; then
+	log "baseos.conf: hostname '$name' isn't valid; using $default_name"
+	name=$default_name
+fi
+password=$(conf_value ssh_password)
+from="ssh_password in $CONFIG"
+[ -n "$password" ] || { password=root from="the default (root)"; }
+
+# Root's hash in the accounts on /data (frontends add their own users there). Hashed with the
+# salt already there first: the file is rewritten only when the password changed, not at every
+# boot. -P 0 reads the password from stdin, keeping it out of process arguments. Not while a
+# frontend has its own copy mounted over them (spruce does, with its login and root locked, when
+# it respawns): that copy is the frontend's, and goes at the next boot or when BasedOS takes over.
+hash_with() { printf '%s\n' "$password" | mkpasswd -m sha512 -P 0 ${1:+-S "$1"}; }
+if ! grep -q "^[^ ]* $SHADOW " /proc/mounts; then
+	current=$(awk -F: '$1 == "root" { print $2; exit }' "$SHADOW" 2>/dev/null || true)
+	salt=
+	case "$current" in '$6$'*'$'*) salt=${current#'$6$'}; salt=${salt%%'$'*} ;; esac
+	hash=$( [ -n "$salt" ] && hash_with "$salt" || true )
+	if [ -z "$hash" ] || [ "$hash" != "$current" ]; then
+		hash=$(hash_with "")
+		case "$hash" in '$6$'*) ;; *) log "password hashing failed; root's password is unchanged"; exit 1 ;; esac
+		umask 077
+		tmp=$SHADOW.new
+		trap 'rm -f "$tmp"' EXIT HUP INT TERM
+		awk -F: -v OFS=: -v hash="$hash" '$1 == "root" { $2 = hash } { print }' "$SHADOW" > "$tmp"
+		if mv -f "$tmp" "$SHADOW" 2>/dev/null; then
+			sync
+			log "root's password set: $from"
+		else
+			log "couldn't replace $SHADOW; root's password is unchanged"
+		fi
+		umask 022
+	fi
+fi
+unset password
+
+[ "$(hostname)" = "$name" ] || hostname "$name"
+
+# BasedOS's Wi-Fi (--wifi): one network, never a list it picks from. The card's (wifi_ssid,
+# wifi_password) when it names one; otherwise the one stock connected to last, from stock's own
+# saved networks (its ConnMan store on its data partition, only read; Modified= is when stock last
+# saved a network, which it does when it connects). A complete wpa_supplicant config in RAM
+# (WIFI_CONF), rebuilt each time maintenance mode's Wi-Fi starts: nothing is kept on the eMMC. The
+# SSID goes in as hex and the key as wpa_passphrase's PSK, so nothing in either can break the file.
+WIFI_CONF=/run/basedos/wpa_supplicant.conf
+STOCK_WIFI=/run/p2/.cache/connman
+
+# wifi_network <ssid as hex> <ssid> <password> <where from>: WIFI_CONF for that network.
+wifi_network() {
+	if [ -n "$3" ]; then
+		_psk=$(printf '%s\n' "$3" | wpa_passphrase "$2" 2>/dev/null |
+			sed -n 's/^[[:space:]]*psk=\([0-9a-f]\{64\}\)$/\1/p')
+		[ -n "$_psk" ] || { log "BasedOS Wi-Fi: couldn't derive the key for $4"; return 1; }
+		_key="psk=$_psk"
+	else
+		_key=key_mgmt=NONE
+	fi
+	(umask 077; printf 'ctrl_interface=/run/wpa_supplicant\nupdate_config=0\nnetwork={\n\tssid=%s\n\t%s\n}\n' \
+		"$1" "$_key" > "$WIFI_CONF")
+	log "BasedOS Wi-Fi: $4, $(printf '%s' "$2" | sed 's/[^ -~]/?/g')"
+}
+
+if [ "$wifi" = 1 ]; then
+	rm -f "$WIFI_CONF"
+	ssid=$(conf_value wifi_ssid)
+	wpass=$(conf_value wifi_password)
+	if [ -n "$ssid" ]; then
+		if [ "${#ssid}" -gt 32 ]; then
+			log "baseos.conf: wifi_ssid is longer than 32 bytes; BasedOS joins no network"
+		elif [ -n "$wpass" ] && { [ "${#wpass}" -lt 8 ] || [ "${#wpass}" -gt 63 ]; }; then
+			log "baseos.conf: wifi_password must be 8 to 63 characters; BasedOS joins no network"
+		else
+			wifi_network "$(printf '%s' "$ssid" | hexdump -v -e '1/1 "%02x"')" "$ssid" "$wpass" "the network in the card's baseos.conf" || true
+		fi
+	else
+		# Stock's most recent: its settings files, newest Modified= last.
+		last=$(for _s in "$STOCK_WIFI"/wifi_*/settings; do
+			[ -f "$_s" ] || continue
+			printf '%s %s\n' "$(sed -n 's/^Modified=//p' "$_s" | head -n 1)" "$_s"
+		done | sort | tail -n 1 | cut -d' ' -f2-)
+		if [ -z "$last" ]; then
+			log "BasedOS Wi-Fi: no network: none in the card's baseos.conf (wifi_ssid), none saved in stock's Wi-Fi menu"
+		else
+			shex=$(sed -n 's/^SSID=//p' "$last" | head -n 1)
+			case "$shex" in
+			''|*[!0-9a-fA-F]*) log "BasedOS Wi-Fi: stock's last network has no usable SSID ($last)" ;;
+			*) wifi_network "$shex" "$(sed -n 's/^Name=//p' "$last" | head -n 1)" \
+				"$(sed -n 's/^Passphrase=//p' "$last" | head -n 1)" "the network stock connected to last" || true ;;
+			esac
+		fi
+	fi
+	unset wpass
+fi

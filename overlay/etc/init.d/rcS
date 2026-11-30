@@ -90,9 +90,8 @@ ifconfig lo 127.0.0.1 up
 # updates (.bosupd at the card root) once the card is mounted, before the frontend starts.
 QUIET=1 /usr/sbin/mount-frontend
 
-# Everything slow goes to the background. Only the Wi-Fi driver: joining networks and SSH are
-# the frontend's (spruce's), and BasedOS's own (network up, sshd) start in maintenance mode or
-# when no frontend can run (frontend-session).
+# Everything slow goes to the background. Only the Wi-Fi driver: joining networks is the
+# frontend's (spruce's), and BasedOS's own (network up) starts only in maintenance mode. BasedOS's SSH starts with the frontends that bring none (frontend-session).
 /etc/init.d/network &
 /usr/sbin/basedos-shutdown-keys &
 mark rcS-done

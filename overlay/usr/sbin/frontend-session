@@ -14,25 +14,34 @@
 #   frontend <entry>   start <entry> on the card instead of the first match above
 #
 # The screens that wait (no card; a card with no frontend; a frontend that keeps failing) watch
-# the same map: a mapped button held for a second there does its maintenance or stock action,
-# without a restart.
+# the same map: a mapped button held for a second there does its maintenance or stock action.
+# Maintenance mode starts there only if no frontend has run this boot; otherwise the device
+# restarts into it, so it always starts clean.
 #
 # Safeguards:
 #   - A frontend that exits within 15 s, five times in a row, is not restarted again until
-#     the next boot (no hot loop draining the battery and writing to the card). BasedOS's own
-#     Wi-Fi and SSH come up then, as in maintenance mode, so it can be looked at.
-# Wi-Fi and SSH are otherwise the frontend's: BasedOS only loads the Wi-Fi driver at boot.
+#     the next boot (no hot loop draining the battery and writing to the card). BasedOS stops
+#     there, with what the frontend left running, and says so: the boot-key buttons (maintenance
+#     mode, stock) and the volume-key power-off still work. No Wi-Fi or SSH of its own then.
+# Wi-Fi is the frontend's: BasedOS only loads the Wi-Fi driver at boot, and joins a network itself
+# only in maintenance mode. SSH too, except for the frontends that bring none (NextUI), listed in
+# /data/frontend-ssh.conf or BasedOS's default (/usr/share/basedos/frontend-ssh.conf): for those,
+# BasedOS's server starts before the frontend, as on the other BaseOS hosts (root, password from
+# the card's baseos.conf).
 export PATH=/usr/bin:/usr/sbin
 . /usr/lib/basedos/functions
 SD=/mnt/SDCARD
 STATE=/run/basedos
 
-# BasedOS's own Wi-Fi and SSH, when no frontend will provide them (once a boot).
+# BasedOS's own Wi-Fi and SSH, for maintenance mode (once a boot; always a boot no frontend ran
+# in, see key_watch).
 basedos_network() {
 	[ -f $STATE/basedos-network ] && return 0
 	touch $STATE/basedos-network
+	# The card's baseos.conf first: its network for the Wi-Fi, root's password for SSH.
+	/usr/sbin/basedos-config --wifi || log "basedos-config failed (exit $?)"
 	/etc/init.d/network up
-	/etc/init.d/sshd
+	/etc/init.d/sshd --configured
 }
 
 # now_cs: the uptime in hundredths of a second.
@@ -53,6 +62,11 @@ waiting_screen() {
 # key_watch: about a second of watching the boot-key map; a mapped button held for a second does
 # its maintenance or stock action (the frontend action needs a card with it: not here). For the
 # screens that wait (no card, no frontend on the card, a frontend that keeps failing).
+# Maintenance mode always starts from a clean boot: once a frontend has run this boot (it may
+# have left mounts or settings behind, such as spruce's copy of the accounts), the device restarts
+# into it (MAINTENANCE_NEXT, used up by the next boot's first session); before that, it starts
+# here.
+MAINTENANCE_NEXT=/data/maintenance-next-boot
 _kw="" _kw_t=0
 key_watch() {
 	_end=$(( $(now_cs) + 100 ))
@@ -63,6 +77,18 @@ key_watch() {
 		elif [ $(( $(now_cs) - _kw_t )) -ge 100 ]; then
 			case "$2" in
 			maintenance)
+				if [ -f $STATE/session-start ]; then
+					log "$(button_label "$1") held while waiting: restarting into maintenance mode (a frontend ran this boot)"
+					if [ -f $STATE/data-ok ] && touch $MAINTENANCE_NEXT && sync; then
+						say "Restarting into maintenance mode..."
+						reboot
+						while :; do sleep 3600; done
+					fi
+					rm -f $MAINTENANCE_NEXT
+					say "Couldn't restart into maintenance mode. Restart holding Select." "couldn't note maintenance mode for the next boot (/data unusable)"
+					_kw=""
+					continue
+				fi
 				touch $STATE/maintenance
 				log "$(button_label "$1") held while waiting: maintenance mode"
 				exit 1 ;;
@@ -78,11 +104,39 @@ key_watch() {
 	done
 }
 
-# A frontend that keeps failing: stop, and bring up Wi-Fi and SSH so it can be looked at. The
-# boot screen's buttons (maintenance, stock) still work.
+# stop_frontend_leftovers: what a frontend that stopped left running from the card (its watchdogs,
+# its own Wi-Fi and SSH, a program still holding the display), stopped as BasedOS's shutdown does:
+# SIGTERM, up to 3 s, then SIGKILL. This session runs from the system (spruce's shim over it, from
+# /tmp), so it's never among them.
+frontend_leftovers() { pgrep -f "/mnt/SDCARD/" | grep -vx "$$"; }
+stop_frontend_leftovers() {
+	_left=$(frontend_leftovers)
+	[ -n "$_left" ] || return 0
+	log "stopping what the frontend left running ($(echo $_left | wc -w) processes)"
+	kill $_left 2>/dev/null
+	_i=0
+	while [ $_i -lt 30 ] && [ -n "$(frontend_leftovers)" ]; do usleep 100000; _i=$((_i + 1)); done
+	_left=$(frontend_leftovers)
+	[ -n "$_left" ] && { log "still running after 3 s; killing them"; kill -9 $_left 2>/dev/null; }
+}
+
+# stay_down <heading> <text> <log text>: BasedOS stops here (a frontend that keeps failing, a
+# hand-over to stock that failed): no Wi-Fi or SSH of its own. The screen says what happened and
+# what still works: the boot-key map's buttons, held for a second (Select for maintenance mode,
+# Start for stock, by default), and Volume Up + Volume Down held 3 s to power off
+# (basedos-shutdown-keys, always running).
 stay_down() {
-	say "$1" "${2:-$1}"
-	basedos_network
+	stop_frontend_leftovers
+	_hints=$(boot_key_hints maintenance stock)
+	{
+		echo "!$1"
+		echo "$2"
+		echo
+		[ -n "$_hints" ] && echo "Hold a labelled button for a second,"
+		echo "or Volume Up + Volume Down for 3 s to power off."
+		[ -n "$_hints" ] && echo "$_hints"
+	} > "$SPLASH_INFO"
+	say "Stopped." "$3"
 	while :; do key_watch; done
 }
 
@@ -129,6 +183,10 @@ starting() {
 
 # run_frontend <entry>: exec one of the card's frontends, the way its kind is started.
 run_frontend() {
+	# BasedOS's SSH for a frontend that brings none (frontend-ssh.conf), in the background.
+	if frontend_wants_ssh "$1"; then
+		/etc/init.d/sshd --configured </dev/null >/dev/null 2>&1 &
+	fi
 	case "$1" in
 	System/frontend)
 		starting "Starting frontend..." "starting System/frontend"
@@ -153,6 +211,11 @@ run_frontend() {
 # the whole boot, respawns included).
 if [ ! -f $STATE/session-checked ]; then
 	touch $STATE/session-checked
+	if [ -f $MAINTENANCE_NEXT ]; then
+		rm -f $MAINTENANCE_NEXT; sync
+		touch $STATE/maintenance
+		log "maintenance mode, as asked on the last boot's waiting screen"
+	fi
 	act=$(boot_key_action)
 	set -- $act
 	case "$2" in
@@ -164,7 +227,7 @@ if [ ! -f $STATE/session-checked ]; then
 		log "$(button_label "$1") held at boot: stock for this boot"
 		# reboot only asks init and returns 0: on success, wait for it here.
 		basedos-boot stock-once --reboot ||
-			stay_down "Couldn't start stock. Restart to try again." "couldn't hand over to stock (basedos-boot stock-once failed)"
+			stay_down "STOCK DIDN'T START" "BasedOS couldn't hand over to stock." "couldn't hand over to stock (basedos-boot stock-once failed)"
 		while :; do sleep 3600; done ;;
 	frontend)
 		if [ -n "$3" ]; then
@@ -195,7 +258,7 @@ if [ -f $STATE/session-start ]; then
 	echo "$short" > $STATE/short-exits
 	log "frontend exited after ${ran} s (short exits in a row: $short)"
 	[ "$short" -ge 5 ] &&
-		stay_down "The frontend keeps closing. Restart to try again." "the frontend exited within 15 s 5 times in a row; not restarting it"
+		stay_down "THE FRONTEND ISN'T STARTING" "It closed 5 times in a row, so BasedOS stopped trying." "the frontend exited within 15 s 5 times in a row; not restarting it"
 fi
 
 # Quiet retries; one message per session, and only after 15 s without a card (at boot the card is
@@ -231,6 +294,11 @@ if [ ! -f $STATE/updates-checked ]; then
 		[ $? -eq 10 ] && while :; do sleep 3600; done
 	fi
 fi
+
+# The card's baseos.conf (root's password, the hostname), applied before the frontend starts:
+# spruce copies the accounts as it starts. BasedOS's SSH, for the frontends that want it, starts in
+# run_frontend.
+/usr/sbin/basedos-config || log "basedos-config failed (exit $?)"
 
 cd "$SD" || exit 1
 mark frontend

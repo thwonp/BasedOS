@@ -94,7 +94,8 @@ maintenance_screen() {
 	_ip=$(ip -4 addr show wlan0 2>/dev/null | sed -n 's/.*inet \([0-9.]*\).*/\1/p' | head -1)
 	{
 		echo "!MAINTENANCE MODE"
-		if [ -n "$_ip" ]; then printf 'SSH:\troot@%s (no password)\n' "$_ip"; else printf 'SSH:\twaiting for Wi-Fi\n'; fi
+		if [ -n "$_ip" ]; then printf 'SSH:\troot@%s\n' "$_ip"; else printf 'SSH:\twaiting for Wi-Fi\n'; fi
+		printf "Password:\troot, or the card's baseos.conf\n"
 	} > "$SPLASH_INFO"
 	splash "$@"
 }
@@ -104,6 +105,17 @@ maintenance_screen() {
 # else BasedOS's default (only Select: maintenance mode); see that file for the format.
 boot_keys_conf() {
 	if [ -f /data/boot-keys.conf ]; then echo /data/boot-keys.conf; else echo /usr/share/basedos/boot-keys.conf; fi
+}
+
+# The frontends BasedOS runs its own SSH for: /data/frontend-ssh.conf when there is one, else
+# BasedOS's default (NextUI's updater; see that file).
+frontend_ssh_conf() {
+	if [ -f /data/frontend-ssh.conf ]; then echo /data/frontend-ssh.conf; else echo /usr/share/basedos/frontend-ssh.conf; fi
+}
+
+# frontend_wants_ssh <entry>: is <entry> listed there?
+frontend_wants_ssh() {
+	sed 's/#.*//; s/^[[:blank:]]*//; s/[[:blank:]]*$//' "$(frontend_ssh_conf)" 2>/dev/null | grep -qxF "$1"
 }
 
 # button_code <button>: the Linux key code of a button as labelled on the 350H Ultra (its pad

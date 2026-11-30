@@ -25,7 +25,8 @@ draw() {
 	_ip=$(ip -4 addr show wlan0 2>/dev/null | sed -n 's/.*inet \([0-9.]*\).*/\1/p' | head -1)
 	{
 		echo "!MAINTENANCE MODE"
-		if [ -n "$_ip" ]; then echo "SSH:${TAB}root@$_ip (no password)"; else echo "SSH:${TAB}waiting for Wi-Fi"; fi
+		if [ -n "$_ip" ]; then echo "SSH:${TAB}root@$_ip"; else echo "SSH:${TAB}waiting for Wi-Fi"; fi
+		echo "Password:${TAB}root, or the card's baseos.conf"
 		printf 'Version:\t%s\nBuild:\t%s\n' "$BASEOS_VERSION" "$BASEOS_BUILD"
 		echo ""
 		_i=0

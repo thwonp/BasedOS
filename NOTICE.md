@@ -13,7 +13,9 @@ the overlay scripts, initrd, build and recovery tools here were written for this
 - **BaseOS for Allwinner H700 handhelds** by Prashant Vaibhav,
   https://github.com/pvaibhav/BaseOS: the product model (a base OS on internal storage that boots a
   frontend from a separate, portable card), the frontend entry points including spruce's
-  `runtime.sh`, `/etc/baseos-release` with the frontend environment.
+  `runtime.sh`, `/etc/baseos-release` with the frontend environment, and `baseos.conf` at the
+  card's root with its `ssh_password` and `hostname` keys (read by BasedOS's own
+  `basedos-config`).
 - **BaseOS for the Miyoo Flip** by Aurélien Pommel (MIT), https://github.com/apommel/baseos-my355:
   BusyBox init with `rcS`/`frontend-session`/`rcK`, the stock-harvest approach with a closed-set
   library check, `.bosupd` naming, the `/mnt/SDCARD` mount, and its NOTICE's stance on vendor files.

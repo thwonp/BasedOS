@@ -10,8 +10,8 @@
 # (rootfs.squashfs). Stock's SYSTEM, Image, DTBs and /storage stay as they are; BasedOS
 # boots stock's kernel and DTBs and mounts its SYSTEM read-only, in place (docs/plan.md,
 # Architecture), so the system layer must be made for this stock build (its needs-stock).
-# Copies stock's SSH host keys (same fingerprint) and its saved Wi-Fi network
-# (connman -> wpa_supplicant.conf) into basedos-data. Those stay on the device.
+# Copies stock's SSH host keys (same fingerprint) into basedos-data; they stay on the device.
+# (BasedOS's own Wi-Fi reads stock's saved networks in place: basedos-config.)
 set -eu
 DATA=/storage/basedos-data
 die() { echo "ERROR: $*" >&2; exit 1; }
@@ -79,30 +79,5 @@ for k in /storage/.cache/ssh/ssh_host_ed25519_key /storage/.cache/ssh/ssh_host_r
 done
 chmod 600 $DATA/ssh/*_key 2>/dev/null || true
 
-if [ ! -f $DATA/wpa_supplicant.conf ]; then
-	umask 077
-	{
-		echo "ctrl_interface=/run/wpa_supplicant"
-		echo "update_config=0"
-		# connman stores the SSID as hex (SSID=) and the passphrase in clear. Write the SSID as
-		# hex and the key as wpa_passphrase's 64-hex PSK, both unquoted, so quotes or
-		# backslashes in either can't break the file. Open networks get key_mgmt=NONE.
-		for s in /storage/.cache/connman/wifi_*/settings; do
-			[ -f "$s" ] || continue
-			name=$(sed -n 's/^Name=//p' "$s" | head -1)
-			ssid=$(sed -n 's/^SSID=//p' "$s" | head -1)
-			pass=$(sed -n 's/^Passphrase=//p' "$s" | head -1)
-			[ -n "$ssid" ] || continue
-			if [ -n "$pass" ]; then
-				psk=$(wpa_passphrase "$name" "$pass" | sed -n 's/^[[:space:]]*psk=\([0-9a-f]\{64\}\)$/\1/p')
-				[ -n "$psk" ] || { echo "skipping $name: wpa_passphrase failed" >&2; continue; }
-				printf 'network={\n\tssid=%s\n\tpsk=%s\n}\n' "$ssid" "$psk"
-			else
-				printf 'network={\n\tssid=%s\n\tkey_mgmt=NONE\n}\n' "$ssid"
-			fi
-		done
-	} > $DATA/wpa_supplicant.conf
-	echo "wpa_supplicant.conf: $(grep -c 'network=' $DATA/wpa_supplicant.conf) network(s) from connman"
-fi
 echo "p2: $(ls -A $DATA | tr '\n' ' ')"
 echo "installed. Reboot to start BasedOS. To go back: $0 revert (from stock or BasedOS)."

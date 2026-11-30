@@ -1,6 +1,23 @@
 #!/bin/sh
-# OpenSSH (harvested). Host keys persist in /data/ssh.
+# BasedOS's SSH (OpenSSH, harvested): root with the password from the card's baseos.conf
+# (basedos-config; default root), as on the other BaseOS hosts. Started by frontend-session for
+# the frontends that bring no SSH of their own (frontend-ssh.conf: NextUI), and in maintenance
+# mode. While something else holds port 22 (a frontend's own
+# server), this one isn't started. Host keys persist in /data/ssh.
+#   sshd                apply baseos.conf, then start the server
+#   sshd --configured   start only (the caller ran basedos-config)
 . /usr/lib/basedos/functions
+[ "${1:-}" = --configured ] || /usr/sbin/basedos-config || log "basedos-config failed (exit $?)"
+
+# Port 22 (0016) listening (state 0A) on IPv4 or IPv6: by BasedOS's server (its pid file names a
+# live process), or by the frontend's own. Not by process name: this script's own process is
+# named sshd too (a #! script's process takes the file's name), so pidof would always find one.
+if awk '$2 ~ /:0016$/ && $4 == "0A" { found = 1 } END { exit !found }' /proc/net/tcp /proc/net/tcp6 2>/dev/null; then
+	kill -0 "$(cat /run/sshd.pid 2>/dev/null)" 2>/dev/null ||
+		log "port 22 is taken (the frontend's own SSH); not starting BasedOS's"
+	exit 0
+fi
+
 mkdir -p /data/ssh /var/empty /run/sshd
 chmod 700 /data/ssh
 # A key cut short by a power loss would never be regenerated, so check each one and write new

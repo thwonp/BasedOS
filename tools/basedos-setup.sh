@@ -855,8 +855,8 @@ EOF
 	ok "recovery card ready"
 fi
 
-# seed_data <BasedOS's data folder>: stock's SSH host keys and Wi-Fi networks, for BasedOS's own
-# SSH and Wi-Fi (maintenance mode).
+# seed_data <BasedOS's data folder>: stock's SSH host keys, for BasedOS's own SSH (its Wi-Fi reads
+# stock's saved networks in place).
 seed_data() {
 	DATA=$1
 	mkdir -p $DATA/ssh; chmod 700 $DATA/ssh
@@ -864,25 +864,6 @@ seed_data() {
 		[ -f $k ] && [ ! -f $DATA/ssh/${k##*/} ] && cp $k $k.pub $DATA/ssh/ 2>/dev/null
 	done
 	chmod 600 $DATA/ssh/*_key 2>/dev/null
-	[ -f $DATA/wpa_supplicant.conf ] && return 0
-	(umask 077
-	{
-		echo "ctrl_interface=/run/wpa_supplicant"
-		echo "update_config=0"
-		for s in /storage/.cache/connman/wifi_*/settings; do
-			[ -f "$s" ] || continue
-			name=$(sed -n 's/^Name=//p' "$s" | head -1)
-			ssid=$(sed -n 's/^SSID=//p' "$s" | head -1)
-			pass=$(sed -n 's/^Passphrase=//p' "$s" | head -1)
-			[ -n "$ssid" ] || continue
-			if [ -n "$pass" ]; then
-				psk=$(wpa_passphrase "$name" "$pass" | sed -n 's/^[[:space:]]*psk=\([0-9a-f]\{64\}\)$/\1/p')
-				[ -n "$psk" ] && printf 'network={\n\tssid=%s\n\tpsk=%s\n}\n' "$ssid" "$psk"
-			else
-				printf 'network={\n\tssid=%s\n\tkey_mgmt=NONE\n}\n' "$ssid"
-			fi
-		done
-	} > $DATA/wpa_supplicant.conf)
 }
 
 # clear_flags: BasedOS's one-boot flags and its boot counter, left from before (a count from a

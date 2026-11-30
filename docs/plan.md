@@ -150,13 +150,13 @@ same way, with Disable and Enable in its menu too.
    uninstall or stock-once there), puts an installed update (`rootfs.new`) in place, loop-mounts the system
    layer as the root and stock's `SYSTEM` at its `/stock`, checks that stock is the build the layer
    was made for (falling back to stock's own `/init`), then `switch_root`s and execs `/sbin/init`.
-3. BusyBox init runs `rcS`: proc/sys/devpts and the `/dev` links, the boot screen, the clock, `/data` (checked, then mounted from p2), a first try at the card, then the Wi-Fi driver and the shutdown-key watcher in the background. Joining Wi-Fi and SSH are the frontend's; BasedOS's own start only in maintenance mode or after a failing frontend.
+3. BusyBox init runs `rcS`: proc/sys/devpts and the `/dev` links, the boot screen, the clock, `/data` (checked, then mounted from p2), a first try at the card, then the Wi-Fi driver and the shutdown-key watcher in the background. Joining Wi-Fi is the frontend's; BasedOS's own starts only in maintenance mode. A frontend that keeps failing stops BasedOS there: what it left running is stopped, and the screen offers the boot keys (maintenance, stock) and the volume-key power-off, with no Wi-Fi or SSH of BasedOS's own. SSH too, except for the frontends that bring none (`frontend-ssh.conf`: NextUI's updater): for those, `frontend-session` starts BasedOS's sshd before the frontend, as on the other BaseOS hosts. Before every frontend it applies the card's `baseos.conf` (`basedos-config`: root's password, default `root`, and the hostname); maintenance mode's Wi-Fi joins one network: the one there (`wifi_ssid`, `wifi_password`), or without one, the network stock connected to last (its saved networks, read in place, newest `Modified=`). spruce runs its own dropbear and locks root in its copy of the accounts, so its only login is the one it shows (spruce / happygaming).
 4. `frontend-session` (respawned) mounts the card (retrying until it's probed), installs a requested update once a boot (`basedos-update apply`: installed, then straight to a reboot), then runs the frontend probe. With no card or frontend, it shows a splash and retries. The panel shows the framebuffer again whenever the frontend lets go of the display (spruce clears it after its menu's first exit), so once the frontend's first frame is up, the boot screen behind it is redrawn as "Intermission..." alone in the middle (`basedos-splash --centre`), and what shows through looks meant. What's on the panel is read from the DRM state in debugfs, mounted for the wait only: opening the display device to ask would make BasedOS the display's owner while no program is.
 
 ## Rootfs
 
-The root is one squashfs, the system layer, built on the PC (`tools/wsl/build-rootfs.sh`; WSL has
-`mksquashfs`), with stock's `SYSTEM` mounted at its `/stock` on the device:
+The root is one squashfs, the system layer, built on the PC (`tools/wsl/build-rootfs.sh`, in WSL or
+in the build container on any Linux host, `tools/container/`; both have `mksquashfs`), with stock's `SYSTEM` mounted at its `/stock` on the device:
 
 1. **A skeleton and BusyBox:** Alpine's `busybox-static` (aarch64), the same as my355.
 2. **BasedOS's userland:** built from source by Buildroot (`manifest/base.list`; vendor-minimal.md), plus SDL2 with librga, bash and the 32-bit libraries for PortMaster's ports.
@@ -168,7 +168,7 @@ The build fails if a stock file is in the system layer. `prepare-stock` checks t
 ## Install paths
 
 - **Users:** `tools/basedos-setup.sh`, run on the device under stock over SSH (user-guide.md, "Setup on the device"); it downloads its release from GitHub. What it offers depends on what it finds: install BasedOS on the eMMC, or repair or uninstall it, or remove what an unfinished install or uninstall left (a recovery card first is recommended and offered), and always making a recovery card (recovery.md). Nothing of stock's is published or copied.
-- **Developer:** build on the PC (`tools/wsl/build.sh`), then run `tools/install-dev.sh` on the device under stock, over SSH. Later builds go in with `tools/dev/update-basedos.sh` from BasedOS, or as a `.bosupd`.
+- **Developer:** build on the PC (`tools/wsl/build.sh` in WSL, or `tools/container/run.sh tools/wsl/build.sh` on any Linux host), then run `tools/install-dev.sh` on the device under stock, over SSH. Later builds go in with `tools/dev/update-basedos.sh` from BasedOS, or as a `.bosupd`.
 
 ## Versions
 

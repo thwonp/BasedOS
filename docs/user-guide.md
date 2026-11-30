@@ -117,7 +117,9 @@ script is back.
 Without a card, or with a card that has no frontend on it (a setup card, say), BasedOS waits
 for one and says so on screen; a card with a frontend put in then starts it. While it waits, the
 buttons the boot-key map uses work there too, held for a second: Select for maintenance mode,
-Start for stock once (or whatever `/data/boot-keys.conf` maps them to), without restarting first.
+Start for stock once (or whatever `/data/boot-keys.conf` maps them to). Maintenance mode starts
+right there when no frontend has run since power-on; otherwise the device restarts into it, so it
+always starts clean.
 The screen stays on while it waits, so a device left there runs its battery down.
 
 ## Wi-Fi and SSH
@@ -125,15 +127,38 @@ The screen stays on while it waits, so a device left there runs its battery down
 - Wi-Fi is spruce's, as on its other devices: join, forget and switch it off from spruce's menu.
   The networks are saved on the card, so they go wherever the card goes. BasedOS only loads the
   Wi-Fi driver at boot.
-- BasedOS's own Wi-Fi is for maintenance mode, and for when the frontend keeps failing: then it
-  joins the networks in `/data/wpa_supplicant.conf` on the eMMC. Each time it starts, it first
-  adds any network stock has saved that it doesn't have yet (stock's own files are only read): to
-  add a network, join it once in stock's Wi-Fi menu (start stock once), and maintenance mode
-  knows it from then on. The file can also be edited over SSH.
-- SSH: with spruce's "Enable SSH" on, spruce's own SSH answers: user `spruce`, password
-  `happygaming`. With it off there is no SSH. In maintenance mode, or when the frontend keeps
-  failing, BasedOS's own SSH answers as `root` with **no password**. Use only on a network you
-  trust.
+- BasedOS's own Wi-Fi is for maintenance mode only, and joins one network, never a list it picks
+  from: the one in the card's `baseos.conf` (below), or without one, the network stock connected
+  to last (stock's own saved networks, only read). So with nothing set, the network you last used
+  in stock's Wi-Fi menu is the one; set `wifi_ssid` to choose.
+- SSH with spruce is spruce's, as on its other devices: with "Enable SSH" on in spruce's menu,
+  user `spruce`, password `happygaming`; with it off there is no SSH. (Root can't log in there.)
+- BasedOS's own SSH is for the frontends that have none of their own (NextUI), and for
+  maintenance mode: user `root`, password `root` until you set one, as on the other BaseOS
+  devices. Which frontends get it is listed in `/usr/share/basedos/frontend-ssh.conf`; copy it to
+  `/data/` to change it. Use only on a network you trust.
+
+### baseos.conf: BasedOS's settings, on the card
+
+BasedOS's settings are one file at the root of the card, `baseos.conf`, the same file and format
+as the other BaseOS devices: one `key=value` per line, `#` for comments. Every line is optional;
+a missing one means the default. BasedOS reads it each time it starts a frontend (the Wi-Fi lines
+when maintenance mode starts), so a change takes effect at the next start, and the settings go
+wherever the card goes.
+
+    # root's password for BasedOS's SSH (default: root)
+    ssh_password=my secret
+    # the device's network name (default: basedos)
+    hostname=handheld
+    # the one network maintenance mode joins (default: the one stock connected to last)
+    wifi_ssid=My Network
+    wifi_password=network password
+
+`ssh_password` and `wifi_password` are taken as written, `#` included, with the spaces around
+them trimmed; write them without quotes. A Wi-Fi password is 8 to 63 characters; leave
+`wifi_password` out for an open network. The file holds them as plain text, so don't reuse an
+important password. BasedOS keeps only what it derives from them (a password hash; the network's
+key, in memory, for as long as maintenance mode runs), never the text itself.
 
 ## Updates
 
@@ -180,8 +205,9 @@ The screen stays on while it waits, so a device left there runs its battery down
   doesn't start and stock boots. Enable BasedOS in stock's Ports > BasedOS checks this first and says
   so, instead of enabling a BasedOS that wouldn't start.
 - **Frontend crash loop**: if spruce exits within 15 s five times in a row, BasedOS stops
-  restarting it and shows a message, instead of looping. Wi-Fi and SSH come up so it can be
-  looked at, and Select or Start held for a second there still go to maintenance mode or stock.
+  restarting it, stops anything it left running, and says the frontend isn't starting, instead of
+  looping. BasedOS brings up no Wi-Fi or SSH there. Select or Start held for a second restart
+  into maintenance mode (Wi-Fi and SSH) or stock, and Volume Up + Volume Down held 3 s powers off.
 - **Card checks**: a card left dirty by a power cut is checked (`fsck`) once before use.
 - **Clean shutdown**: BasedOS's own power-off and restart (the volume-key combo, SSH) turn off a
   swap file on the card and release anything loop-mounted from it first, as spruce's own power-off
@@ -222,11 +248,13 @@ Setup (above) is the way to install. To install a build of your own instead:
 1. Prepare your stock files from a backup of your eMMC (recovery.md):
    `python tools/prepare_stock.py <backup>/mmcblk0.img prepared`. The build makes BasedOS's links
    into stock's files against them; nothing of stock's goes into BasedOS.
-2. In WSL: build (`tools/wsl/build.sh`; it unpacks your stock image the first time). It writes
+2. Build: in WSL (Ubuntu 24.04) with `tools/wsl/build.sh`, or on any Linux host with podman or docker
+   with `tools/container/run.sh tools/wsl/build.sh` (an Ubuntu 24.04 container; its work folders go
+   to `~/basedos-host`, about 30 GB). It unpacks your stock image the first time. It writes
    `out/`: the system layer (`rootfs.squashfs`), the initrd, BasedOS's boot script, the recovery
    card's files and an update payload (`.bosupd`).
 3. With the 350H Ultra running stock and reachable over SSH, copy `out/` to `/tmp` on the device and run
    `tools/install-dev.sh /tmp/<dir>` there. It adds BasedOS's files to the boot partition (the
-   system layer, the initrd), puts BasedOS's boot script in place of stock's (kept), copies your
-   Wi-Fi network and SSH keys, and leaves stock's own files untouched.
+   system layer, the initrd), puts BasedOS's boot script in place of stock's (kept), copies stock's
+   SSH host keys, and leaves stock's own files untouched.
 4. Reboot. BasedOS starts, then spruce from the card.
